@@ -57,7 +57,6 @@ if _is_cuda or _is_hip:
         transfer_kv_per_layer_mla,
         transfer_kv_per_layer_mla_pf_lf,
         transfer_kv_per_layer_pf_lf,
-        transfer_kv_per_layer_ph_lf,
     )
     # ole-eval h28.1: sgl-kernel 0.3.16 (installed in this venv) does not export
     # transfer_kv_all_layer_lf_ph. It is only used by hicache_mem_layout=page_head
@@ -67,6 +66,10 @@ if _is_cuda or _is_hip:
         from sgl_kernel.kvcacheio import transfer_kv_all_layer_lf_ph  # noqa: F401
     except ImportError:
         transfer_kv_all_layer_lf_ph = None  # see comment above
+    try:
+        from sgl_kernel.kvcacheio import transfer_kv_per_layer_ph_lf  # noqa: F401
+    except ImportError:
+        transfer_kv_per_layer_ph_lf = None  # used by page_first_direct hicache layout
 if _is_npu:
     from sgl_kernel_npu.kvcacheio import TransferDirection, transfer_kv_dim_exchange
 
@@ -276,6 +279,16 @@ class MHATokenToKVPoolHost(HostKVCache):
                         src_layout_dim=self.layout_dim,
                     )
             elif self.layout == "page_head":
+                # ole-eval h28.1: transfer_kv_per_layer_ph_lf may be None if
+                # sgl-kernel was built without _ph_lf. page_head is opt-in;
+                # hard-fail cleanly.
+                if transfer_kv_per_layer_ph_lf is None:
+                    raise RuntimeError(
+                        "[sglang] hicache_mem_layout=page_head requires "
+                        "sgl-kernel's transfer_kv_per_layer_ph_lf, but this "
+                        "build doesn't have it. Either upgrade sgl-kernel or "
+                        "use --hicache-mem-layout page_first (the default)."
+                    )
                 transfer_kv_per_layer_ph_lf(
                     src_k=self.k_buffer,
                     dst_k=device_pool.k_buffer[layer_id],
